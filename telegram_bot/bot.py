@@ -516,7 +516,7 @@ def vod_step_prompt(state):
     data = state.get("data", {})
     kind = "فيلم" if data.get("type") == "movie" else "مسلسل"
     step = state.get("step", 1)
-    total = 8 if data.get("type") == "movie" else 9
+    total = 9 if data.get("type") == "movie" else 9
     head = f"🎬 <b>{kind}</b> — الخطوة {step} من {total}\n━━━━━━━━━━━━━━━━━━━━━━\n"
 
     if action == "wait_vod_name":
@@ -550,10 +550,7 @@ def vod_step_prompt(state):
     return head + "أرسل القيمة المطلوبة:"
 
 
-# ----------------- Callback Query Router -----------------
-
-@bot.callback_query_handler(func=lambda call: True)
-
+# ----------------- VOD Wizard Step Engine -----------------
 
 def advance_vod_wizard(message, user_id, state, raw_text):
     """ينفّذ خطوة واحدة من معالج إضافة فيلم/مسلسل."""
@@ -737,13 +734,16 @@ def save_vod(message, user_id, state):
         "سيظهر الآن داخل التطبيق في تبويبه وفي الرئيسية.",
         reply_markup=kb, parse_mode="HTML")
 
+# ----------------- Callback Query Router -----------------
+
+@bot.callback_query_handler(func=lambda call: True)
 def handle_callbacks(call):
     user_id = call.from_user.id
     if not is_admin(user_id):
         bot.answer_callback_query(call.id, "⚠️ غير مصرح لك باستخدام هذه اللوحة!", show_alert=True)
         return
 
-    data = call.data
+    data = call.data or ""
     chat_id = call.message.chat.id
     msg_id = call.message.message_id
 
@@ -974,17 +974,47 @@ def handle_callbacks(call):
     if data == "update_broadcast":
         u = db.get_app_update()
         v_name = u.get("version_name", "1.1")
-        notif = {
-            "title": "🎉 يتوفر تحديث جديد للتطبيق!",
-            "message": f"تم إطلاق الإصدار {v_name} مع تحسينات وسرعة تشغيل عالية. يرجى التحديث الآن للحصول على أفضل تجربة.",
-            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        }
-        with db._lock:
-            raw_d = db._load_raw()
-            raw_d["notification"] = notif
-            db._save_raw(raw_d)
-        
-        bot.answer_callback_query(call.id, "✅ تم إرسال وتفعيل إشعار التحديث في قاعدة البيانات بنجاح!", show_alert=True)
+        title = "🎉 يتوفر تحديث جديد للتطبيق!"
+        body = (f"تم إطلاق الإصدار {v_name} مع تحسينات وسرعة تشغيل عالية. "
+                "يرجى التحديث الآن للحصول على أفضل تجربة.")
+        try:
+            ok_flag, item = db.add_notification(title, body)
+        except Exception as exc:
+            logger.error("broadcast notification failed: %s", exc)
+            bot.answer_callback_query(call.id, "⚠️ تعذر إرسال الإشعار، حاول مرة أخرى", show_alert=True)
+            return
+        if not ok_flag:
+            bot.answer_callback_query(call.id, "⚠️ تعذر إرسال الإشعار، حاول مرة أخرى", show_alert=True)
+            return
+        # Push FCM in background so the button never hangs
+        try:
+            import threading as _threading
+            from fcm_sender import send_fcm_notification
+            _threading.Thread(
+                target=send_fcm_notification,
+                args=(title, body),
+                daemon=True
+            ).start()
+            pushed = True
+        except Exception as exc:
+            logger.warning("FCM push skipped: %s", exc)
+            pushed = False
+
+        kb = types.InlineKeyboardMarkup()
+        kb.row(types.InlineKeyboardButton("🔙 العودة لقائمة التحديث", callback_data="menu_app_update"))
+        kb.row(types.InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="main_menu"))
+        try:
+            bot.edit_message_text(
+                "✅ <b>تم إرسال إشعار التحديث</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━━━\n"
+                f"• الإصدار: <b>{v_name}</b>\n"
+                f"• العنوان: {title}\n"
+                "• الإشعار ظهر الآن داخل التطبيق لجميع المستخدمين.\n"
+                + ("• تم دفع الإشعار للأجهزة (Push) أيضاً." if pushed else ""),
+                chat_id, msg_id, reply_markup=kb, parse_mode="HTML")
+        except Exception:
+            bot.send_message(chat_id, "✅ تم إرسال إشعار التحديث بنجاح.", reply_markup=kb)
+        bot.answer_callback_query(call.id, "✅ تم إرسال الإشعار")
         return
 
     if data == "noop":

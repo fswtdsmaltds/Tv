@@ -22,8 +22,9 @@ telebot.apihelper.CONNECT_TIMEOUT = 120
 telebot.apihelper.READ_TIMEOUT = 300
 
 # ----------------- الإعدادات -----------------
-BOT_TOKEN = "9164530318:AAHl2gt7K-J863mendcA_PB3OA_eWWYyxaw"
-ADMIN_ID = 6803988521
+# ⚠️ لا تكتب التوكن داخل الكود — الريبو عام. يُقرأ من متغيّرات البيئة فقط.
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
 
 PROJECT_DIR = "/storage/emulated/0/.sketcware_ide/605"
 SRC_DIR = os.path.join(PROJECT_DIR, "app/src/main/java")
